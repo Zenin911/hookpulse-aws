@@ -133,3 +133,9 @@ def test_worker_partial_batch_failure_and_delivery(aws_env):
 def test_mock_receiver_returns_ok():
     resp = mock_receiver.lambda_handler({"queryStringParameters": {"fail_rate": "0", "delay_ms": "0"}}, None)
     assert resp["statusCode"] == 200
+
+
+def test_dashboard_returns_html():
+    resp = ingest.lambda_handler(_signed_event("GET", "/", sign=False), None)
+    assert resp["statusCode"] == 200
+    assert "HookPulse v2" in resp["body"]

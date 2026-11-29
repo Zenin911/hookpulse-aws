@@ -126,6 +126,93 @@ def handle_list_events() -> dict:
     return json_response(200, {"count": len(clean), "events": clean})
 
 
+def handle_dashboard() -> dict:
+    html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HookPulse v2 — Live AWS Observability</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b1020; color: #e5e7eb; margin: 0; padding: 2rem; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    h1 { margin: 0 0 .25rem; font-size: 1.6rem; color: #fff; }
+    .sub { color: #9ca3af; margin-bottom: 1.5rem; font-size: .95rem; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .card { background: #131b2e; border: 1px solid #24304d; border-radius: 10px; padding: 1rem; }
+    .label { color: #9ca3af; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+    .val { font-size: 1.7rem; font-weight: 700; margin-top: .35rem; color: #34d399; }
+    .controls { display: flex; gap: .75rem; margin-bottom: 1rem; align-items: center; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: .55rem 1rem; cursor: pointer; font-weight: 600; }
+    button.sec { background: #374151; }
+    #spoofMsg { font-size: .9rem; color: #fbbf24; }
+    table { width: 100%; border-collapse: collapse; background: #131b2e; border-radius: 10px; overflow: hidden; }
+    th, td { text-align: left; padding: .7rem .9rem; border-bottom: 1px solid #24304d; font-size: .88rem; }
+    th { background: #1b2540; color: #93c5fd; }
+    .badge { padding: .15rem .5rem; border-radius: 999px; font-size: .75rem; font-weight: 600; }
+    .DELIVERED { background: #064e3b; color: #6ee7b7; }
+    .FAILED { background: #7f1d1d; color: #fca5a5; }
+    .QUEUED, .RETRYING { background: #78350f; color: #fcd34d; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>HookPulse v2 — Live Serverless Webhook Engine</h1>
+    <div class="sub">AWS Well-Architected Hardened Build (SQS + DLQ, DynamoDB Idempotency, HMAC Auth, CloudWatch Alarms)</div>
+    <div class="cards">
+      <div class="card"><div class="label">Total Events</div><div class="val" id="total">-</div></div>
+      <div class="card"><div class="label">Delivered</div><div class="val" id="delivered">-</div></div>
+      <div class="card"><div class="label">Duplicates Blocked</div><div class="val" id="dupes">-</div></div>
+      <div class="card"><div class="label">Failed / Dropped</div><div class="val" id="failed">-</div></div>
+    </div>
+    <div class="controls">
+      <button onclick="loadEvents()">Refresh Live Events</button>
+      <button class="sec" onclick="testSpoof()">Test Unsigned Spoof (Expect 401)</button>
+      <span id="spoofMsg"></span>
+    </div>
+    <table>
+      <thead><tr><th>Event ID</th><th>Status</th><th>Attempts</th><th>Successful Deliveries</th><th>Dupes Blocked</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5">Loading...</td></tr></tbody>
+    </table>
+  </div>
+  <script>
+    async function loadEvents() {
+      const res = await fetch('/events');
+      const data = await res.json();
+      const evs = (data.events || []).slice(0, 40);
+      document.getElementById('total').textContent = data.count ?? evs.length;
+      document.getElementById('delivered').textContent = evs.filter(e => e.status === 'DELIVERED').length;
+      document.getElementById('failed').textContent = evs.filter(e => e.status === 'FAILED').length;
+      document.getElementById('dupes').textContent = evs.reduce((a, e) => a + (e.duplicate_requests_blocked || 0), 0);
+      const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const tbody = document.getElementById('rows');
+      tbody.innerHTML = evs.map(e =>
+        `<tr><td>${esc(e.event_id)}</td><td><span class="badge ${esc(e.status)}">${esc(e.status)}</span></td><td>${esc(e.delivery_attempts)}</td><td>${esc(e.successful_deliveries ?? '-')}</td><td>${esc(e.duplicate_requests_blocked ?? 0)}</td></tr>`
+      ).join('') || '<tr><td colspan="5">No events yet.</td></tr>';
+    }
+    async function testSpoof() {
+      const res = await fetch('/webhooks', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({event_id:'browser-spoof', target_url:'https://example.com'}) });
+      const body = await res.json();
+      document.getElementById('spoofMsg').textContent = `HTTP ${res.status}: ${body.error || JSON.stringify(body)}`;
+    }
+    loadEvents();
+  </script>
+</body>
+</html>"""
+    return {
+        "statusCode": 200,
+        "headers": {
+            "Content-Type": "text/html; charset=utf-8",
+            "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
+        },
+        "body": html,
+    }
+
+
 def lambda_handler(event: dict, context) -> dict:
     route_key = event.get("routeKey") or ""
     raw_path = event.get("rawPath") or ""
@@ -136,6 +223,8 @@ def lambda_handler(event: dict, context) -> dict:
     )
     request_id = getattr(context, "aws_request_id", None) or str(uuid.uuid4())
 
+    if route_key == "GET /" or (method == "GET" and raw_path in ("", "/")):
+        return handle_dashboard()
     if route_key == "POST /webhooks" or (method == "POST" and raw_path.endswith("/webhooks")):
         return handle_post_webhook(event, request_id)
     if route_key == "GET /events" or (method == "GET" and raw_path.endswith("/events")):
