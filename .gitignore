@@ -7,4 +7,5 @@ venv/
 *.log
 samconfig.toml
 .wa-review-run
-benchmark_*.json
+.wa-review-scratch-*
+
