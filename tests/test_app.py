@@ -139,3 +139,13 @@ def test_dashboard_returns_html():
     resp = ingest.lambda_handler(_signed_event("GET", "/", sign=False), None)
     assert resp["statusCode"] == 200
     assert "HookPulse v2" in resp["body"]
+    assert "Cache-Control" in resp["headers"]
+
+
+def test_list_events_sorted_newest_first(aws_env):
+    aws_env["table"].put_item(Item={"event_id": "v2-old", "status": "DELIVERED", "updated_at": 100})
+    aws_env["table"].put_item(Item={"event_id": "v2-new", "status": "DELIVERED", "updated_at": 200})
+    resp = ingest.lambda_handler(_signed_event("GET", "/events", sign=False), None)
+    assert resp["statusCode"] == 200
+    events = json.loads(resp["body"])["events"]
+    assert [e["event_id"] for e in events] == ["v2-new", "v2-old"]

@@ -40,6 +40,7 @@ Open these 4 tabs/windows ready to switch cleanly:
   ```powershell
   $sec = aws ssm get-parameter --name /hookpulse/webhook-secret --with-decryption --query "Parameter.Value" --output text --region ap-southeast-2 --profile hackathon
   python scripts/benchmark_chaos.py --api-url https://pni1qm5e44.execute-api.ap-southeast-2.amazonaws.com --label v2 --count 20 --duplicates 5 --fail-rate 0.4 --delay-ms 1200 --secret $sec --workers 3 --wait-secs 35
+  python scripts/compare_benchmarks.py
   ```
 - **Voiceover:**
   > "Running the exact same chaos test live against AWS `ap-southeast-2`: delivery success jumped from **50% to 100% (20/20)**, dropped events went from **10 to 0**, duplicates dropped from **5/5 to 0/5**, API 5xx errors fell from **15 to 0**, p50 latency dropped **7x** to ~450 ms, and unsigned spoofs are blocked with 401. Everything is live on GitHub with CI enforcing our Well-Architected Guardrails. Thanks for watching!"
