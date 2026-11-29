@@ -1,0 +1,62 @@
+# Preventive Guardrails mapped to AWS Well-Architected Framework Best Practice IDs
+# Run with: cfn-guard validate --rules guardrails/well-architected.guard --data template.yaml
+
+let functions = Resources.*[ Type == 'AWS::Serverless::Function' ]
+let ddb_tables = Resources.*[ Type == 'AWS::DynamoDB::Table' ]
+let apis = Resources.*[ Type == 'AWS::Serverless::HttpApi' ]
+let all_queues = Resources.*[ Type == 'AWS::SQS::Queue' ]
+let primary_queues = Resources.*[
+    Type == 'AWS::SQS::Queue'
+    Properties.RedrivePolicy exists
+]
+let cw_alarms = Resources.*[ Type == 'AWS::CloudWatch::Alarm' ]
+
+# [SEC03-BP01] Grant least privilege access in workload components
+rule sec03_bp01_no_wildcard_iam_policies when %functions !empty {
+    when %functions.Properties.Policies exists {
+        %functions.Properties.Policies[*].Statement[*] {
+            Resource != '*' <<[SEC03-BP01] IAM policy must scope Resource to specific ARNs, never '*'>>
+            when Action is_list {
+                Action[*] != /:\*$/ <<[SEC03-BP01] IAM policy must not use wildcard service actions (e.g. dynamodb:*)>>
+            }
+            when Action is_string {
+                Action != /:\*$/ <<[SEC03-BP01] IAM policy must not use wildcard service actions>>
+            }
+        }
+    }
+}
+
+# [OPS08-BP01] Enable distributed tracing on all serverless functions
+rule ops08_bp01_lambda_xray_tracing when %functions !empty {
+    %functions.Properties.Tracing == 'Active' <<[OPS08-BP01] Enable X-Ray Tracing: Active on all Lambda functions>>
+}
+
+# [OPS08-BP01] Require CloudWatch Alarms for silent failure detection
+rule ops08_bp01_require_cloudwatch_alarms {
+    %cw_alarms !empty <<[OPS08-BP01] Workload must define at least one AWS::CloudWatch::Alarm (e.g., DLQ depth alarm)>>
+}
+
+# [REL04-BP02 / REL05-BP04] Require async SQS decoupling with DLQ redrive policy
+rule rel04_bp02_require_sqs_with_dlq {
+    %all_queues !empty <<[REL04-BP02] Workload must use SQS queues to decouple ingestion from downstream delivery>>
+    %primary_queues !empty <<[REL05-BP04] Primary SQS queue must configure RedrivePolicy with a Dead-Letter Queue>>
+    %primary_queues.Properties.RedrivePolicy {
+        deadLetterTargetArn exists <<[REL05-BP04] RedrivePolicy must specify deadLetterTargetArn>>
+        maxReceiveCount >= 1 <<[REL05-BP04] RedrivePolicy must specify maxReceiveCount >= 1>>
+    }
+}
+
+# [REL05-BP02] Throttle incoming API requests
+rule rel05_bp02_api_throttling when %apis !empty {
+    %apis.Properties.DefaultRouteSettings exists <<[REL05-BP02] HttpApi must define DefaultRouteSettings throttling>>
+    %apis.Properties.DefaultRouteSettings {
+        ThrottlingBurstLimit exists <<[REL05-BP02] HttpApi must configure ThrottlingBurstLimit>>
+        ThrottlingRateLimit exists <<[REL05-BP02] HttpApi must configure ThrottlingRateLimit>>
+    }
+}
+
+# [REL09-BP01 / SEC08-BP02] DynamoDB backups (PITR) and encryption at rest
+rule rel09_bp01_sec08_bp02_dynamodb_hardening when %ddb_tables !empty {
+    %ddb_tables.Properties.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled == true <<[REL09-BP01] DynamoDB table must enable Point-in-Time Recovery (PITR)>>
+    %ddb_tables.Properties.SSESpecification.SSEEnabled == true <<[SEC08-BP02] DynamoDB table must explicitly enable encryption at rest>>
+}

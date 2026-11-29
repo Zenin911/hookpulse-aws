@@ -1,22 +1,34 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  HookPulse v1 (Day-1 Prototype) - Serverless Webhook Ingestion & Delivery Service.
-  Intentionally structured as a typical first prototype prior to AWS Well-Architected Review.
+  HookPulse v2 (Well-Architected Hardened) - Decoupled, Idempotent, HMAC-Authenticated
+  Serverless Webhook Ingestion & Delivery Engine.
+
+Parameters:
+  WebhookSecretParamName:
+    Type: String
+    Default: /hookpulse/webhook-secret
+    Description: SSM SecureString parameter path holding the HMAC-SHA256 signing secret
 
 Globals:
   Function:
     Runtime: python3.12
-    Timeout: 3
     MemorySize: 256
+    Tracing: Active
     Environment:
       Variables:
         EVENTS_TABLE: !Ref EventsTable
 
 Resources:
+  # [REL05-BP02] Throttle bursts at the API edge
   HookPulseApi:
     Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
 
+  # [REL09-BP01 / SEC08-BP02] Hardened DynamoDB table with PITR, SSE, and TTL
   EventsTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -27,20 +39,60 @@ Resources:
       KeySchema:
         - AttributeName: event_id
           KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
 
-  WebhookFunction:
+  # [REL04-BP02 / REL05-BP04] Dead-Letter Queue & Decoupled Delivery Queue
+  WebhookDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  WebhookQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 8
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt WebhookDLQ.Arn
+        maxReceiveCount: 4
+
+  # [SEC03-BP01] Least-privilege Ingest Lambda
+  IngestFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
-      Handler: app.lambda_handler
+      Handler: ingest.lambda_handler
+      Tracing: Active
+      Timeout: 5
+      Environment:
+        Variables:
+          WEBHOOK_QUEUE_URL: !Ref WebhookQueue
+          WEBHOOK_SECRET_PARAM: !Ref WebhookSecretParamName
       Policies:
         - Version: '2012-10-17'
           Statement:
             - Effect: Allow
               Action:
-                - dynamodb:*
-                - logs:*
-              Resource: '*'
+                - dynamodb:PutItem
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:Scan
+              Resource: !GetAtt EventsTable.Arn
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt WebhookQueue.Arn
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${WebhookSecretParamName}"
       Events:
         PostWebhook:
           Type: HttpApi
@@ -54,12 +106,95 @@ Resources:
             ApiId: !Ref HookPulseApi
             Path: /events
             Method: GET
+
+  # [REL04-BP02 / SEC03-BP01] Least-privilege Async Delivery Worker
+  DeliveryWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: worker.lambda_handler
+      Tracing: Active
+      Timeout: 6
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:GetItem
+              Resource: !GetAtt EventsTable.Arn
+      Events:
+        WebhookQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt WebhookQueue.Arn
+            BatchSize: 2
+            ScalingConfig:
+              MaximumConcurrency: 2
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  # Isolated Chaos Test Receiver with zero DB/SQS IAM privileges
+  MockReceiverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: mock_receiver.lambda_handler
+      Tracing: Active
+      Timeout: 6
+      Events:
         MockReceiver:
           Type: HttpApi
           Properties:
             ApiId: !Ref HookPulseApi
             Path: /mock-receiver
             Method: POST
+
+  # [OPS08-BP01] Detective Guardrail: Alarm on any message entering DLQ
+  WaWebhookDlqDepthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: wa-hookpulse-dlq-depth-alarm
+      AlarmDescription: "WA OPS08-BP01: Triggers when failed webhooks land in the HookPulse DLQ"
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt WebhookDLQ.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: wa-best-practice
+          Value: OPS08-BP01
+        - Key: managed-by
+          Value: aws-well-architected-review
+
+  # [OPS08-BP01] Detective Guardrail: Alarm on Ingest Lambda errors
+  WaIngestErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: wa-hookpulse-ingest-errors-alarm
+      AlarmDescription: "WA OPS08-BP01: Triggers when HookPulse ingest Lambda raises errors"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: wa-best-practice
+          Value: OPS08-BP01
+        - Key: managed-by
+          Value: aws-well-architected-review
 
 Outputs:
   ApiUrl:
@@ -68,3 +203,9 @@ Outputs:
   EventsTableName:
     Description: DynamoDB table storing webhook events
     Value: !Ref EventsTable
+  WebhookQueueUrl:
+    Description: Primary SQS ingestion queue URL
+    Value: !Ref WebhookQueue
+  WebhookDlqUrl:
+    Description: Dead-Letter Queue URL for unrecoverable deliveries
+    Value: !Ref WebhookDLQ

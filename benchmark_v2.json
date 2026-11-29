@@ -1,0 +1,13 @@
+{
+  "label": "v2",
+  "unique_events": 20,
+  "delivered": 20,
+  "dropped_failed": 0,
+  "in_flight_or_dlq": 0,
+  "delivery_success_pct": 100.0,
+  "duplicate_deliveries": 0,
+  "api_5xx_errors": 0,
+  "ingest_p50_ms": 451.2,
+  "ingest_p95_ms": 1760.1,
+  "unsigned_spoof_blocked": true
+}

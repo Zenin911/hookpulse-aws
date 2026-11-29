@@ -16,6 +16,7 @@ def sign_payload(secret: str, raw_body: bytes) -> str:
 
 
 def send_webhook(
+    session: requests.Session,
     api_url: str,
     event_id: str,
     target_url: str,
@@ -34,7 +35,7 @@ def send_webhook(
 
     start = time.perf_counter()
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{api_url.rstrip('/')}/webhooks",
             data=raw_body,
             headers=headers,
@@ -71,6 +72,7 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=1200, help="Simulated downstream latency ms")
     parser.add_argument("--secret", default="", help="HMAC signing secret (used in v2)")
     parser.add_argument("--wait-secs", type=int, default=0, help="Seconds to wait for async worker drain")
+    parser.add_argument("--workers", type=int, default=4, help="Concurrent client threads")
     args = parser.parse_args()
 
     api_url = args.api_url.rstrip("/")
@@ -94,10 +96,17 @@ def main():
     print(f"Unique Events : {args.count} | Duplicate Retries: {args.duplicates}")
     print(f"Chaos Profile : fail_rate={args.fail_rate}, delay_ms={args.delay_ms} (+4 slow spikes @ 2600ms)\n")
 
+    session = requests.Session()
+    # Warm up connection & Lambda runtime
+    try:
+        session.get(f"{api_url}/events", timeout=10)
+    except Exception:
+        pass
+
     results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = [
-            pool.submit(send_webhook, api_url, eid, target, args.secret or None, attempt)
+            pool.submit(send_webhook, session, api_url, eid, target, args.secret or None, attempt)
             for eid, target, attempt in jobs
         ]
         for fut in concurrent.futures.as_completed(futures):
@@ -105,6 +114,7 @@ def main():
 
     # Test unauthenticated spoofing attempt
     spoof_resp = send_webhook(
+        session,
         api_url,
         f"{args.label}-spoof-{run_tag}",
         f"{api_url}/mock-receiver",
@@ -126,7 +136,13 @@ def main():
     duplicates_processed = sum(
         1
         for eid in unique_ids[: args.duplicates]
-        if int(by_id.get(eid, {}).get("delivery_attempts", 0)) > 1
+        if int(
+            by_id.get(eid, {}).get(
+                "successful_deliveries",
+                by_id.get(eid, {}).get("delivery_attempts", 0),
+            )
+        )
+        > 1
         and by_id.get(eid, {}).get("status") == "DELIVERED"
     )
 
