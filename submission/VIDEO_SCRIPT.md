@@ -1,16 +1,16 @@
 # ≤ 3-Minute Demo Video Script & Recording Guide
 
-**Target Length:** ~2 minutes 40 seconds (strictly under 3:00!)
-**Recorder:** Windows Snipping Tool (`Win + Shift + R`), OBS Studio, or Clipchamp (1080p, clear mic audio, terminal font size ≥ 14pt).
+**Target Length:** ~2 minutes 35 seconds (strictly under 3:00)
+**Voiceover Rule:** Talk naturally like you're explaining your build to a friend—short sentences, zero tongue-twister AWS codes (the Best Practice IDs stay clearly visible on screen while you speak).
 
 ---
 
-## Pre-Recording Setup (2 minutes before hitting Record)
-Open these 4 clean windows/tabs:
-1. **Browser Tab 1 — Live HookPulse Webpage:** `https://pni1qm5e44.execute-api.ap-southeast-2.amazonaws.com`
-2. **Browser Tab 2 — AWS Console (`ap-southeast-2`):** CloudWatch → Alarms (`wa-hookpulse-dlq-depth-alarm` and `wa-hookpulse-ingest-errors-alarm`, both `OK`).
-3. **Browser Tab 3 — GitHub Repo:** `https://github.com/Zenin911/hookpulse-aws` (showing the green CI badge & Mermaid diagram in `README.md`).
-4. **Antigravity + PowerShell Terminal:** Open `D:\project\aws project\hookpulse-aws` with `aws-well-architected-review-report.md` and `guardrails/well-architected.guard` open, and run these prep lines in PowerShell:
+## Pre-Recording Prep (Run once before hitting Record)
+Open these 4 tabs/windows:
+1. **Browser Tab 1 — Live Webpage:** `https://pni1qm5e44.execute-api.ap-southeast-2.amazonaws.com`
+2. **Browser Tab 2 — AWS Console (`ap-southeast-2`):** CloudWatch → Alarms (`OK`)
+3. **Browser Tab 3 — GitHub Repo:** `https://github.com/Zenin911/hookpulse-aws`
+4. **Antigravity + PowerShell:** Open `D:\project\aws project\hookpulse-aws` with `aws-well-architected-review-report.md` and `guardrails/well-architected.guard` ready, and run:
    ```powershell
    cd "D:\project\aws project\hookpulse-aws"
    $env:Path = "$env:USERPROFILE\.local\bin;$env:LOCALAPPDATA\Programs\Amazon\AWSCLIV2;$env:Path"
@@ -23,32 +23,32 @@ Open these 4 clean windows/tabs:
 
 ## Shot-by-Shot Script
 
-### 0:00 – 0:25 | Act 1: Broken `v1` Baseline (Live Webpage + Terminal)
-- **On Screen:** Start on the **Live Webpage** (`https://pni1qm5e44.execute-api.ap-southeast-2.amazonaws.com`), click the **`v1 Baseline`** tab so judges immediately see red `FAILED` events (`50%` delivered), then show `benchmark_v1.json` / `README.md` Mermaid diagram.
-- **Voiceover:**
-  > "Hi! I'm submitting **HookPulse**, a serverless AWS webhook ingestion and delivery service. I built `v1` like a typical Day-1 prototype: one Lambda taking HTTP requests and synchronously forwarding webhooks. On the surface unit tests passed—but under a live chaos test with 40% downstream failures and slow spikes, **50% of webhooks failed**, **5 out of 5 retries caused duplicates**, p95 latency hit **6 seconds**, and unsigned spoof requests went right through."
+### 0:00 – 0:25 | Act 1: The Broken v1 Prototype
+- **On Screen:** Start on the **Live Webpage** (`https://pni1qm5e44.execute-api.ap-southeast-2.amazonaws.com`), click the **`v1 Baseline`** tab so the red `FAILED` events show up, then quickly show the `README.md` architecture diagram.
+- **Say:**
+  > "Hey everyone! This is **HookPulse**, a serverless webhook delivery service I built on AWS. When I first built version one, I did what most of us do on day one: one Lambda function taking incoming requests and sending them straight to the target server. It looked fine in basic tests, but when I tested it with real delays and failures, half of the webhooks were dropped, retries sent duplicate events, response times spiked to six seconds, and anyone could send fake requests with no signature."
 
-### 0:25 – 1:10 | Act 2: Running the Agent Toolkit Well-Architected Review Skill
-- **On Screen:** Switch to **Antigravity** showing `.agents/skills/aws-well-architected-review/SKILL.md` and scroll through `aws-well-architected-review-report.md` (Pillar Scorecard, Findings `FND-01`–`FND-05`, Eisenhower Matrix).
-- **Voiceover:**
-  > "Instead of guessing what to fix, I prompted Antigravity to run the **Well-Architected Review skill from the AWS Agent Toolkit**. It audited my SAM `template.yaml` and Lambda code, mapped findings to canonical Best Practice IDs like `REL04-BP02`, `REL04-BP04`, `SEC03-BP01`, and `OPS08-BP01`, and ranked them in an Eisenhower Matrix—catching synchronous coupling, wildcard IAM `dynamodb:*` on `*`, missing idempotency, and zero alarms."
+### 0:25 – 1:05 | Act 2: Running the Agent Toolkit Review
+- **On Screen:** Switch to **Antigravity**, show `.agents/skills/aws-well-architected-review/SKILL.md`, then slowly scroll `aws-well-architected-review-report.md` (Pillar Scorecard, Findings, Eisenhower Matrix).
+- **Say:**
+  > "So instead of guessing what to fix, I asked my coding agent to run the **Well-Architected Review skill from the AWS Agent Toolkit** on the project. It went through my template and Python code and gave me a prioritized checklist. Right at the top, it flagged four big issues: my API was directly tied to slow downstream servers, my Lambda permissions were way too wide, there was no duplicate protection, and I had zero alarms if something broke."
 
-### 1:10 – 1:50 | Act 3: The Fixes + Preventive `cfn-guard` Guardrails (`v2`)
-- **On Screen:** Show `guardrails/well-architected.guard`, then switch to PowerShell and run:
+### 1:05 – 1:45 | Act 3: Fixing the Architecture + Guardrails
+- **On Screen:** Briefly show `guardrails/well-architected.guard`, then switch to PowerShell and run:
   ```powershell
   cfn-guard validate --rules guardrails/well-architected.guard --data $env:TEMP\v1_template.yaml --show-summary fail
-  cfn-guard validate --rules guardrails/well-architected.guard --data template.yaml
+  cfn-guard validate --rules guardrails/well-architected.guard --data template.yaml --show-summary pass
   ```
-- **Voiceover:**
-  > "I implemented the top fixes: decoupled ingestion and delivery using **Amazon SQS + a Dead-Letter Queue**, added SQS `MaximumConcurrency: 2` bulkhead isolation after catching our Free Plan's 10-concurrency limit in live logs, enforced **DynamoDB conditional idempotency**, locked down **least-privilege IAM** + **HMAC-SHA256** in **SSM Parameter Store**, and added **CloudWatch Alarms**. Best of all, I encoded every finding into **`cfn-guard` Well-Architected Guardrails** enforced in GitHub Actions CI—watch them fail 6 rules on `v1` and pass 100% on `v2`."
+- **Say:**
+  > "For version two, I fixed the high-impact items first. I split ingestion and delivery with an **SQS queue** and a **dead-letter queue**, capped worker concurrency so retries never block new incoming webhooks, added duplicate checking in **DynamoDB**, locked down permissions and **HMAC** signature checks using **Parameter Store**, and added **CloudWatch alarms**. I also turned those review findings into automated **guardrail rules** in GitHub CI—you can see them fail on version one, and pass cleanly on version two."
 
-### 1:50 – 2:40 | Act 4: Live Webpage Proof + Before-vs-After Comparison
+### 1:45 – 2:35 | Act 4: Live Webpage Proof & Final Results
 - **On Screen:**
-  1. Switch back to the **Live Webpage** (`https://pni1qm5e44.execute-api.ap-southeast-2.amazonaws.com`), click **`v2 Hardened`**, click **`Refresh Live Events`** (showing `100%` green `DELIVERED` events + `Duplicates Blocked`), and click **`Test Unsigned Spoof (Expect 401)`** (shows `Blocked by HMAC check -> HTTP 401`).
-  2. Briefly flash **CloudWatch Alarms** (`wa-hookpulse-dlq-depth-alarm` & `wa-hookpulse-ingest-errors-alarm` both `OK`) and **GitHub Repo** (green CI badge).
+  1. Switch to the **Live Webpage**, click **`v2 Hardened`**, click **`Refresh Live Events`**, and click **`Test Unsigned Spoof (Expect 401)`**.
+  2. Briefly click the **CloudWatch Alarms** tab (both `OK`) and **GitHub** tab (green CI checkmark).
   3. End in PowerShell running:
      ```powershell
      python scripts/compare_benchmarks.py
      ```
-- **Voiceover:**
-  > "Here on our live `v2` observability dashboard in `ap-southeast-2`, you can see the difference live: **100% of events delivered**, duplicates blocked automatically, and clicking **Test Unsigned Spoof** is immediately rejected with **HTTP 401**. Both CloudWatch Alarms are healthy, GitHub Actions CI is green, and comparing our live chaos benchmarks side-by-side: delivery jumped from **50% to 100%**, dropped events went from **10 to 0**, duplicates from **5/5 to 0/5**, API 5xx errors from **15 to 0**, and p50 latency dropped **7x**. Thanks for watching!"
+- **Say:**
+  > "Here is the live dashboard running in Sydney right now. Version two delivers **100 percent** of events with zero drops and blocks duplicates automatically. If I click **Test Unsigned Spoof**, it gets blocked right away with a `401` error. My CloudWatch alarms are green, GitHub CI is green, and looking at the before-and-after numbers side by side: delivery jumped from **50 percent to 100 percent**, dropped events went from **10 down to zero**, duplicates dropped to zero, and response times got **seven times faster**. Thanks for watching!"
