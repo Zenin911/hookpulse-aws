@@ -1,0 +1,10 @@
+.aws-sam/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.log
+samconfig.toml
+.wa-review-run
+benchmark_*.json

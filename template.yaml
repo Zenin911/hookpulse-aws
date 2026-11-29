@@ -1,0 +1,70 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  HookPulse v1 (Day-1 Prototype) - Serverless Webhook Ingestion & Delivery Service.
+  Intentionally structured as a typical first prototype prior to AWS Well-Architected Review.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 3
+    MemorySize: 256
+    Environment:
+      Variables:
+        EVENTS_TABLE: !Ref EventsTable
+
+Resources:
+  HookPulseApi:
+    Type: AWS::Serverless::HttpApi
+
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.lambda_handler
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:*
+                - logs:*
+              Resource: '*'
+      Events:
+        PostWebhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HookPulseApi
+            Path: /webhooks
+            Method: POST
+        ListEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HookPulseApi
+            Path: /events
+            Method: GET
+        MockReceiver:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HookPulseApi
+            Path: /mock-receiver
+            Method: POST
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the HookPulse HTTP API
+    Value: !Sub "https://${HookPulseApi}.execute-api.${AWS::Region}.amazonaws.com"
+  EventsTableName:
+    Description: DynamoDB table storing webhook events
+    Value: !Ref EventsTable
