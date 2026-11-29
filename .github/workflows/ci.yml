@@ -28,11 +28,12 @@ jobs:
       - name: Lint and validate SAM template
         run: |
           cfn-lint template.yaml
-          sam validate
+          sam validate --region ap-southeast-2
 
       - name: Install cfn-guard and enforce Well-Architected Guardrails
         run: |
           curl -fsSL https://github.com/aws-cloudformation/cloudformation-guard/releases/latest/download/cfn-guard-v3-x86_64-ubuntu-latest.tar.gz -o cfn-guard.tar.gz
           tar -xzf cfn-guard.tar.gz
-          find . -name cfn-guard -type f -exec chmod +x {} \; -exec cp {} /usr/local/bin/cfn-guard \;
-          cfn-guard validate --rules guardrails/well-architected.guard --data template.yaml
+          mkdir -p "$HOME/.local/bin"
+          find . -name cfn-guard -type f -exec chmod +x {} \; -exec cp {} "$HOME/.local/bin/cfn-guard" \;
+          "$HOME/.local/bin/cfn-guard" validate --rules guardrails/well-architected.guard --data template.yaml
